@@ -1,0 +1,65 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Забрать репозиторий
+        uses: actions/checkout@v4
+
+      - name: Распаковать game.zip
+        run: |
+          test -f game.zip || { echo "Файл game.zip не найден в корне репозитория"; exit 1; }
+          mkdir -p build
+          unzip -q -o game.zip -d build
+          PKG=$(find build -name package.json -not -path '*/node_modules/*' | head -n 1)
+          test -n "$PKG" || { echo "В архиве нет package.json"; exit 1; }
+          echo "APPDIR=$(dirname "$PKG")" >> "$GITHUB_ENV"
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Установить зависимости
+        working-directory: ${{ env.APPDIR }}
+        run: npm install
+
+      - name: Создать Android-проект
+        working-directory: ${{ env.APPDIR }}
+        run: npx cap add android
+
+      - name: Иконка приложения (пиксель-арт)
+        working-directory: ${{ env.APPDIR }}
+        run: npx capacitor-assets generate --android
+
+      - name: Горизонтальная ориентация
+        working-directory: ${{ env.APPDIR }}
+        run: sed -i 's|<activity|<activity android:screenOrientation="sensorLandscape"|' android/app/src/main/AndroidManifest.xml
+
+      - name: Синхронизировать игру
+        working-directory: ${{ env.APPDIR }}
+        run: npx cap sync android
+
+      - name: Собрать APK
+        working-directory: ${{ env.APPDIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Сохранить APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stragi-lunnoy-nochi-apk
+          path: ${{ env.APPDIR }}/android/app/build/outputs/apk/debug/app-debug.apk
